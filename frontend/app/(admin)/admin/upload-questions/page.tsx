@@ -11,12 +11,13 @@ import {
   Loader,
   Alert,
 } from "@mantine/core";
+import { modals } from "@mantine/modals";
 import {
   IconUpload,
   IconAlertCircle,
   IconCheck,
 } from "@tabler/icons-react";
-import { apiClient } from "@/lib/axios";
+import { apiClient, getApiErrorMessage } from "@/lib/axios";
 import { AppButton } from "@/components/AppButton";
 import { QuestionsTable } from "@/components/QuestionsTable";
 import type { Question } from "@/lib/validation";
@@ -26,10 +27,20 @@ type EditableFields = {
   category: string;
 };
 
+interface ExtractionReport {
+  total_pages: number;
+  unknown_pages: number[];
+  questions_extracted: number;
+  questions_flagged: number;
+  flagged_indices: number[];
+  flag_types_present: string[];
+}
+
 interface UploadResponse {
   success: boolean;
   count: number;
   questions: Question[];
+  report?: ExtractionReport;
 }
 
 export default function UploadQuestionsPage() {
@@ -38,6 +49,7 @@ export default function UploadQuestionsPage() {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [editableFields, setEditableFields] = useState<Record<number, EditableFields>>({});
   const [error, setError] = useState<string | null>(null);
+  const [report, setReport] = useState<ExtractionReport | null>(null);
   const [planLevel, setPlanLevel] = useState<string | null>("Intermediate");
   const [saveSuccess, setSaveSuccess] = useState(false);
 
@@ -47,6 +59,7 @@ export default function UploadQuestionsPage() {
     setLoading(true);
     setError(null);
     setEditableFields({});
+    setReport(null);
 
     try {
       const formData = new FormData();
@@ -64,11 +77,12 @@ export default function UploadQuestionsPage() {
 
       if (response.data.success) {
         setQuestions(response.data.questions);
+        setReport(response.data.report || null);
         console.log(`Extracted ${response.data.count} questions`);
       }
-    } catch (err: any) {
+    } catch (err) {
       console.error("Upload error:", err);
-      setError(err.response?.data?.message || "Failed to upload PDF");
+      setError(getApiErrorMessage(err, "Failed to upload PDF"));
     } finally {
       setLoading(false);
     }
@@ -100,7 +114,42 @@ export default function UploadQuestionsPage() {
     [],
   );
 
-  const handleSave = async () => {
+  const handleDeleteQuestion = useCallback((index: number) => {
+    setQuestions((prev) => prev.filter((_, i) => i !== index));
+    setEditableFields((prev) => {
+      const next: typeof prev = {};
+      for (const [key, value] of Object.entries(prev)) {
+        const idx = Number(key);
+        if (idx === index) continue;
+        next[idx > index ? idx - 1 : idx] = value;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSave = () => {
+    const flaggedCount = questions.filter((q) => (q.flags?.length ?? 0) > 0).length;
+
+    if (flaggedCount > 0) {
+      modals.openConfirmModal({
+        title: "Flagged questions",
+        children: (
+          <Text size="sm">
+            {flaggedCount} question(s) still have extraction warnings (e.g.
+            missing answer or unrecognized category). Saving will store them as-is.
+            Are you sure?
+          </Text>
+        ),
+        labels: { confirm: "Save anyway", cancel: "Keep reviewing" },
+        confirmProps: { color: "red" },
+        onConfirm: () => void saveQuestions(),
+      });
+      return;
+    }
+    void saveQuestions();
+  };
+
+  const saveQuestions = async () => {
     if (!planLevel) return;
 
     setLoading(true);
@@ -127,13 +176,14 @@ export default function UploadQuestionsPage() {
       setSaveSuccess(true);
       setQuestions([]);
       setEditableFields({});
+      setReport(null);
       setFile(null);
       setPlanLevel("Primary");
 
       setTimeout(() => setSaveSuccess(false), 5000);
-    } catch (err: any) {
+    } catch (err) {
       console.error("Save error:", err);
-      setError(err.response?.data?.message || "Failed to save questions");
+      setError(getApiErrorMessage(err, "Failed to save questions"));
     } finally {
       setLoading(false);
     }
@@ -190,6 +240,18 @@ export default function UploadQuestionsPage() {
                 Successfully extracted {questions.length} questions!
               </Alert>
             )}
+
+            {report && report.unknown_pages.length > 0 && (
+              <Alert
+                icon={<IconAlertCircle size={16} />}
+                title="Extraction warnings"
+                color="yellow"
+              >
+                {report.unknown_pages.length} page(s) could not be classified and
+                were skipped (pages {report.unknown_pages.join(", ")}). Check that
+                no questions are missing before saving.
+              </Alert>
+            )}
           </Stack>
         </Paper>
 
@@ -201,6 +263,7 @@ export default function UploadQuestionsPage() {
             onCorrectAnswerChange={handleCorrectAnswerChange}
             onCategoryChange={handleCategoryChange}
             onPlanLevelChange={setPlanLevel}
+            onDelete={handleDeleteQuestion}
             onSave={handleSave}
             canSave={true}
             saving={loading}

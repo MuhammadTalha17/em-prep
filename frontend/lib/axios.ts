@@ -38,3 +38,13 @@ apiClient.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+/** Extract the backend's error message from an axios error, safely. */
+export function getApiErrorMessage(error: unknown, fallback: string): string {
+  if (axios.isAxiosError(error)) {
+    return (
+      (error.response?.data?.message as string | undefined) || fallback
+    );
+  }
+  return fallback;
+}

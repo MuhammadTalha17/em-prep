@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Gemunu_Libre } from "next/font/google";
+import { Gemunu_Libre } from "next/font/google";
 import "./globals.css";
 import "@mantine/core/styles.css";
 import {
@@ -7,18 +7,9 @@ import {
   MantineProvider,
   mantineHtmlProps,
 } from "@mantine/core";
+import { ModalsProvider } from "@mantine/modals";
 import { theme } from "../theme";
 import { Providers } from "./providers";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
 
 const gemunuLibre = Gemunu_Libre({
   variable: "--font-gemunu-libre",
@@ -41,11 +32,11 @@ export default function RootLayout({
         <ColorSchemeScript />
       </head>
       <body
-        className={`${gemunuLibre.variable} ${gemunuLibre.variable} antialiased`}
+        className={`${gemunuLibre.variable} antialiased`}
       >
         <Providers>
           <MantineProvider theme={theme} defaultColorScheme="light">
-            {children}
+            <ModalsProvider>{children}</ModalsProvider>
           </MantineProvider>
         </Providers>
       </body>

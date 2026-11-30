@@ -43,6 +43,8 @@ export interface Question {
   explanation: string;
   image_url: string | null;
   explanation_image_url: string | null;
+  /** Extraction warnings from the PDF parser (e.g. missing_answer_page). */
+  flags?: string[];
 }
 
 export interface ValidationError {

@@ -20,6 +20,7 @@ import {
 import {
   IconAlertTriangle,
   IconCheck,
+  IconTrash,
 } from "@tabler/icons-react";
 import { AppButton } from "@/components/AppButton";
 import { validateQuestions, CATEGORIES, type Question } from "@/lib/validation";
@@ -52,9 +53,28 @@ interface QuestionsTableProps {
   onCorrectAnswerChange: (index: number, value: string | null) => void;
   onCategoryChange: (index: number, value: string | null) => void;
   onPlanLevelChange: (value: string | null) => void;
+  onDelete: (index: number) => void;
   onSave: () => void;
   canSave: boolean;
   saving: boolean;
+}
+
+/** Human-readable text for extraction flags from the Python parser. */
+const FLAG_LABELS: Record<string, string> = {
+  missing_answer_page: "No answer page found for this question",
+  missing_answer: "Correct answer could not be determined",
+  low_confidence_answer: "Correct answer matched with low confidence",
+  missing_category_key: "No category key found in the PDF",
+  unmapped_category: "Category key not recognized",
+  missing_text: "Question text is empty",
+  no_options_found: "No answer options found",
+  question_image_failed: "Question image could not be extracted",
+};
+
+export function flagLabel(flag: string): string {
+  if (FLAG_LABELS[flag]) return FLAG_LABELS[flag];
+  const [name, detail] = flag.split(":");
+  return FLAG_LABELS[name] ? `${FLAG_LABELS[name]}: ${detail}` : flag;
 }
 
 // Memoized row component
@@ -67,6 +87,7 @@ const QuestionRow = memo(({
   categoryOptions,
   onCorrectAnswerChange,
   onCategoryChange,
+  onDelete,
 }: {
   q: Question;
   index: number;
@@ -76,6 +97,7 @@ const QuestionRow = memo(({
   categoryOptions: readonly string[];
   onCorrectAnswerChange: (index: number, value: string | null) => void;
   onCategoryChange: (index: number, value: string | null) => void;
+  onDelete: (index: number) => void;
 }) => (
   <Table.Tr
     style={{
@@ -137,10 +159,13 @@ const QuestionRow = memo(({
     <Table.Td>
       <Tooltip
         label={
-          rowResult?.errors?.length > 0 ? (
+          rowResult?.errors?.length > 0 || (q.flags?.length ?? 0) > 0 ? (
             <Stack gap={4}>
-              {rowResult.errors.map((err: any, i: number) => (
-                <Text key={i} size="xs">{err.message}</Text>
+              {rowResult?.errors?.map((err: any, i: number) => (
+                <Text key={`err-${i}`} size="xs">{err.message}</Text>
+              ))}
+              {q.flags?.map((flag, i: number) => (
+                <Text key={`flag-${i}`} size="xs">{flagLabel(flag)}</Text>
               ))}
             </Stack>
           ) : "All good"
@@ -149,11 +174,23 @@ const QuestionRow = memo(({
         w={200}
       >
         <ActionIcon
-          color={isInvalid ? "red" : "green"}
+          color={isInvalid ? "red" : (q.flags?.length ?? 0) > 0 ? "yellow" : "green"}
           variant="light"
           size="sm"
         >
-          {isInvalid ? <IconAlertTriangle size={14} /> : <IconCheck size={14} />}
+          {isInvalid ? <IconAlertTriangle size={14} /> : (q.flags?.length ?? 0) > 0 ? <IconAlertTriangle size={14} /> : <IconCheck size={14} />}
+        </ActionIcon>
+      </Tooltip>
+    </Table.Td>
+    <Table.Td>
+      <Tooltip label="Remove this question">
+        <ActionIcon
+          color="red"
+          variant="subtle"
+          size="sm"
+          onClick={() => onDelete(index)}
+        >
+          <IconTrash size={14} />
         </ActionIcon>
       </Tooltip>
     </Table.Td>
@@ -167,6 +204,7 @@ export function QuestionsTable({
   onCorrectAnswerChange,
   onCategoryChange,
   onPlanLevelChange,
+  onDelete,
   onSave,
   canSave,
   saving,
@@ -255,6 +293,7 @@ export function QuestionsTable({
               <Table.Th>Category</Table.Th>
               <Table.Th>Image</Table.Th>
               <Table.Th>Status</Table.Th>
+              <Table.Th>Actions</Table.Th>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -274,6 +313,7 @@ export function QuestionsTable({
                   categoryOptions={categoryOptions}
                   onCorrectAnswerChange={onCorrectAnswerChange}
                   onCategoryChange={onCategoryChange}
+                  onDelete={onDelete}
                 />
               );
             })}
