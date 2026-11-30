@@ -1,4 +1,9 @@
-import { registerDecorator, ValidationOptions, ValidatorConstraint, ValidatorConstraintInterface } from 'class-validator';
+import {
+  registerDecorator,
+  ValidationOptions,
+  ValidatorConstraint,
+  ValidatorConstraintInterface,
+} from 'class-validator';
 
 export const VALID_CATEGORIES = [
   'Cardiology',
@@ -36,7 +41,9 @@ export const VALID_PLAN_LEVELS = ['Primary', 'Intermediate'] as const;
 @ValidatorConstraint()
 export class IsValidCategoryConstraint implements ValidatorConstraintInterface {
   validate(category: string): boolean {
-    return VALID_CATEGORIES.includes(category as typeof VALID_CATEGORIES[number]);
+    return VALID_CATEGORIES.includes(
+      category as (typeof VALID_CATEGORIES)[number],
+    );
   }
 
   defaultMessage(): string {
@@ -61,7 +68,9 @@ export class IsCorrectAnswerInChoicesConstraint implements ValidatorConstraintIn
 @ValidatorConstraint()
 export class IsValidPlanLevelConstraint implements ValidatorConstraintInterface {
   validate(planLevel: string): boolean {
-    return VALID_PLAN_LEVELS.includes(planLevel as typeof VALID_PLAN_LEVELS[number]);
+    return VALID_PLAN_LEVELS.includes(
+      planLevel as (typeof VALID_PLAN_LEVELS)[number],
+    );
   }
 
   defaultMessage(): string {
@@ -70,7 +79,7 @@ export class IsValidPlanLevelConstraint implements ValidatorConstraintInterface 
 }
 
 export function IsValidCategory(validationOptions?: ValidationOptions) {
-  return function (object: Object, propertyName: string) {
+  return function (object: object, propertyName: string) {
     registerDecorator({
       target: object.constructor,
       propertyName: propertyName,
@@ -80,8 +89,10 @@ export function IsValidCategory(validationOptions?: ValidationOptions) {
   };
 }
 
-export function IsCorrectAnswerInChoices(validationOptions?: ValidationOptions) {
-  return function (object: Object, propertyName: string) {
+export function IsCorrectAnswerInChoices(
+  validationOptions?: ValidationOptions,
+) {
+  return function (object: object, propertyName: string) {
     registerDecorator({
       target: object.constructor,
       propertyName: propertyName,
@@ -93,7 +104,7 @@ export function IsCorrectAnswerInChoices(validationOptions?: ValidationOptions) 
 }
 
 export function IsValidPlanLevel(validationOptions?: ValidationOptions) {
-  return function (object: Object, propertyName: string) {
+  return function (object: object, propertyName: string) {
     registerDecorator({
       target: object.constructor,
       propertyName: propertyName,

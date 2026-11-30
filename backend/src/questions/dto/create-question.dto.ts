@@ -1,10 +1,11 @@
+import { IsString, IsNotEmpty, IsOptional, IsObject } from 'class-validator';
 import {
-  IsString,
-  IsNotEmpty,
-  IsOptional,
-  IsObject,
-} from 'class-validator';
-import { IsValidCategory, IsCorrectAnswerInChoices, IsValidPlanLevel, VALID_CATEGORIES, VALID_PLAN_LEVELS } from './validators/question-validators';
+  IsValidCategory,
+  IsCorrectAnswerInChoices,
+  IsValidPlanLevel,
+  VALID_CATEGORIES,
+  VALID_PLAN_LEVELS,
+} from './validators/question-validators';
 
 export class CreateQuestionDto {
   @IsString()
@@ -21,17 +22,23 @@ export class CreateQuestionDto {
 
   @IsString()
   @IsNotEmpty()
-  @IsCorrectAnswerInChoices({ message: 'correctAnswer must be a key in the choices object' })
+  @IsCorrectAnswerInChoices({
+    message: 'correctAnswer must be a key in the choices object',
+  })
   correctAnswer: string;
 
   @IsString()
   @IsNotEmpty()
-  @IsValidCategory({ message: `Category must be one of: ${VALID_CATEGORIES.join(', ')}` })
+  @IsValidCategory({
+    message: `Category must be one of: ${VALID_CATEGORIES.join(', ')}`,
+  })
   category: string;
 
   @IsString()
   @IsNotEmpty()
-  @IsValidPlanLevel({ message: `planLevel must be "${VALID_PLAN_LEVELS[0]}" or "${VALID_PLAN_LEVELS[1]}"` })
+  @IsValidPlanLevel({
+    message: `planLevel must be "${VALID_PLAN_LEVELS[0]}" or "${VALID_PLAN_LEVELS[1]}"`,
+  })
   planLevel: string;
 
   @IsString()

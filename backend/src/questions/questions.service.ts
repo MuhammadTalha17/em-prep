@@ -5,21 +5,51 @@ import { CreateQuestionDto } from './dto/create-question.dto';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import * as fs from 'fs/promises';
+import { existsSync } from 'fs';
 import * as path from 'path';
-import { UploadPdfResponseDto } from './dto/upload-pdf.dto';
+import {
+  ExtractedQuestionDto,
+  ExtractionReportDto,
+  UploadPdfResponseDto,
+} from './dto/upload-pdf.dto';
 import { createClient } from '@supabase/supabase-js';
 
 const execAsync = promisify(exec);
 
+/** Image extensions → MIME types the storage upload may encounter. */
+const IMAGE_MIME_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.tiff': 'image/tiff',
+  '.webp': 'image/webp',
+};
+
 @Injectable()
 export class QuestionsService {
-  private supabase: any;
+  private supabaseClient: any = null;
 
-  constructor(@Inject('DB') private readonly db: any) {
-    this.supabase = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
-    );
+  constructor(@Inject('DB') private readonly db: any) {}
+
+  /**
+   * Lazily create the Supabase client so a missing/invalid config does not
+   * crash the whole backend at bootstrap — image uploads are optional per
+   * question (they degrade to image_url = null).
+   */
+  private get supabase(): any {
+    if (!this.supabaseClient) {
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      if (!url || !key) {
+        throw new Error(
+          'Supabase is not configured (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY missing)',
+        );
+      }
+      this.supabaseClient = createClient(url, key);
+    }
+    return this.supabaseClient;
   }
 
   async createBulk(questionsData: CreateQuestionDto[]) {
@@ -47,23 +77,17 @@ export class QuestionsService {
   async processPdfUpload(
     file: Express.Multer.File,
   ): Promise<UploadPdfResponseDto> {
-    //1. save pdf temporarily:
-    const tempDir = path.join(process.cwd(), 'temp');
-    await fs.mkdir(tempDir, { recursive: true });
+    // 1. Per-upload working dir — isolates concurrent uploads from each other
     const timestamp = Date.now();
-    const pdfPath = path.join(tempDir, `${timestamp}_${file.originalname}`);
+    const uploadDir = path.join(process.cwd(), 'temp', `${timestamp}`);
+    await fs.mkdir(uploadDir, { recursive: true });
+
+    const pdfPath = path.join(uploadDir, file.originalname);
     await fs.writeFile(pdfPath, file.buffer);
 
-    //2. run pythonscript:
-    // Define scriptPath outside try block so it's accessible in finally
-    const scriptPath = path.join(
-      process.cwd(),
-      'scripts',
-      'pdf_to_excel.py',
-    );
-
-    // Unique output JSON path per upload — avoids stale results from previous runs
-    const jsonPath = path.join(tempDir, `${timestamp}_questions_output.json`);
+    const scriptPath = path.join(process.cwd(), 'scripts', 'pdf_to_excel.py');
+    const jsonPath = path.join(uploadDir, 'questions_output.json');
+    const reportPath = path.join(uploadDir, 'extraction_report.json');
 
     try {
       // Check if script exists
@@ -73,35 +97,27 @@ export class QuestionsService {
         throw new Error(`Python script not found at: ${scriptPath}`);
       }
 
-      const pythonExe = path.join(process.cwd(), 'venv', 'Scripts', 'python.exe');
+      const pythonExe = this.resolvePythonExecutable();
       const { stdout, stderr } = await execAsync(
-        `"${pythonExe}" "${scriptPath}" "${pdfPath}" "${jsonPath}"`,
+        `"${pythonExe}" "${scriptPath}" "${pdfPath}" "${jsonPath}" "${uploadDir}"`,
       );
 
       console.log('Python output:', stdout);
-      if (stderr && stderr.includes('Error')) {
-        throw new Error(`Python script error: ${stderr}`);
+      if (stderr && stderr.trim()) {
+        console.error('Python stderr:', stderr);
       }
 
-      // 3. Read JSON output
-      // Check if JSON file exists
+      // 2. Read JSON output
+      let questions: ExtractedQuestionDto[];
       try {
-        await fs.access(jsonPath);
-      } catch {
+        const jsonData = await fs.readFile(jsonPath, 'utf-8');
+        questions = JSON.parse(jsonData);
+      } catch (e: any) {
         throw new Error(
-          `JSON output file not found. Python script may have failed to generate output.`,
+          `Extraction output could not be read. The Python script may have failed. ${e.message}`,
         );
       }
 
-      const jsonData = await fs.readFile(jsonPath, 'utf-8');
-
-      let questions;
-      try {
-        questions = JSON.parse(jsonData);
-      } catch (parseError) {
-        throw new Error(`Failed to parse JSON output: ${parseError.message}`);
-      }
-      // Validate that we got an array
       if (!Array.isArray(questions)) {
         throw new Error('Invalid JSON format: expected an array of questions');
       }
@@ -109,18 +125,12 @@ export class QuestionsService {
         throw new Error('No questions were extracted from the PDF');
       }
 
-      // 4. Upload images and replace paths
+      // 3. Upload images and replace local paths with storage URLs
       for (const question of questions) {
         if (question.image_url) {
-          const imagePath = path.join(
-            path.dirname(scriptPath),
-            question.image_url,
-          );
-          console.log(`Uploading question image from: ${imagePath}`);
+          const imagePath = path.join(uploadDir, question.image_url);
           try {
-            const uploadedUrl = await this.uploadImageToSupabase(imagePath);
-            console.log(`Successfully uploaded to: ${uploadedUrl}`);
-            question.image_url = uploadedUrl;
+            question.image_url = await this.uploadImageToSupabase(imagePath);
           } catch (e) {
             console.error(`Failed to upload image ${question.image_url}:`, e);
             question.image_url = null;
@@ -128,7 +138,7 @@ export class QuestionsService {
         }
         if (question.explanation_image_url) {
           const imagePath = path.join(
-            path.dirname(scriptPath),
+            uploadDir,
             question.explanation_image_url,
           );
           try {
@@ -142,53 +152,70 @@ export class QuestionsService {
             question.explanation_image_url = null;
           }
         }
+        // Local paths of additional images are not usable by the frontend;
+        // drop them (the primary image is preserved).
+        delete question.extra_image_urls;
+      }
+
+      // 4. Extraction report (optional — script writes it on success)
+      let report: ExtractionReportDto | undefined;
+      try {
+        report = JSON.parse(await fs.readFile(reportPath, 'utf-8'));
+      } catch {
+        report = undefined;
       }
 
       return {
         success: true,
         count: questions.length,
         questions,
+        report,
       };
     } catch (error) {
       console.error('Error processing PDF:', error);
       throw new Error(`Failed to process PDF: ${error.message}`);
     } finally {
-      // 5. Cleanup temp PDF file and JSON output
-      await fs.unlink(pdfPath).catch(() => {});
-      await fs.unlink(jsonPath).catch(() => {});
-
-
-      // 6. Cleanup extracted images folder
-      const extractedImagesDir = path.join(
-        path.dirname(scriptPath),
-        'extracted_images',
-      );
-
-      try {
-        // Check if directory exists
-        await fs.access(extractedImagesDir);
-        // Remove all files in the directory
-        const files = await fs.readdir(extractedImagesDir);
-        await Promise.all(
-          files.map((file) =>
-            fs.unlink(path.join(extractedImagesDir, file)).catch(() => {}),
-          ),
-        );
-        console.log(`Cleaned up ${files.length} extracted images`);
-      } catch {
-        // Directory doesn't exist or other error, ignore
-      }
+      // 5. Cleanup the whole per-upload dir (PDF, JSON, report, images)
+      await fs.rm(uploadDir, { recursive: true, force: true }).catch(() => {});
     }
+  }
+
+  /**
+   * Resolve the Python executable:
+   * 1. PYTHON_EXE env var (explicit override, works in Docker)
+   * 2. bundled venv (dev machines)
+   * 3. `python` on PATH
+   */
+  private resolvePythonExecutable(): string {
+    if (process.env.PYTHON_EXE) {
+      return process.env.PYTHON_EXE;
+    }
+    const venvPython = path.join(
+      process.cwd(),
+      'venv',
+      'Scripts',
+      'python.exe',
+    );
+    try {
+      if (existsSync(venvPython)) {
+        return venvPython;
+      }
+    } catch {
+      // fall through
+    }
+    return 'python';
   }
 
   private async uploadImageToSupabase(localPath: string): Promise<string> {
     const fileContent = await fs.readFile(localPath);
+    const ext = path.extname(localPath).toLowerCase();
+    const contentType = IMAGE_MIME_TYPES[ext] || 'application/octet-stream';
     const fileName = `questions/${Date.now()}_${path.basename(localPath)}`;
 
     const { data, error } = await this.supabase.storage
       .from('images')
       .upload(fileName, fileContent, {
-        contentType: 'image/png', // Python script saves as PNG
+        contentType,
         upsert: false,
       });
 
